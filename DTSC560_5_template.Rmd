@@ -1,0 +1,418 @@
+---
+title: "DTSC 560 Module 5 Assignment: Logistic Regression Analysis"
+Student Name:
+output: html_notebook
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+# R Notebook Instructions
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you
+execute code within the notebook, the results appear beneath the code.
+
+Try executing a chunk by clicking the *Run* button within the chunk or
+by placing your cursor inside it and pressing *Ctrl+Shift+Enter*.
+
+Add a new chunk by clicking the *Insert Chunk* button on the toolbar or
+by pressing *Ctrl+Alt+I*.
+
+When you save the notebook, an HTML file containing the code and output
+will be saved alongside it (click the *Preview* button or press
+*Ctrl+Shift+K* to preview the HTML file).
+
+The preview shows you a rendered HTML copy of the contents of the
+editor. Consequently, unlike *Knit*, *Preview* does not run any R code
+chunks. Instead, the output of the chunk when it was last run in the
+editor is displayed.
+
+You can show or hide the outline using the "Outline" button inside of
+the source pane.
+
+You can view this notebook in Source mode or in Visual mode by clicking
+on the view you want to use in the Source pane.
+
+# DTSC560 Assignment Directions
+
+Use this template to complete the assignment, following the directions provided in Brightspace. To unlock the quiz, you must first upload the assignment file. The upload itself is not graded; instead, you will answer quiz questions based on the output generated in this notebook. You may add additional text and code blocks as needed.
+
+# Assignment Set Up
+
+load libraries, set working directory, read in data set
+
+```{r}
+# install.packages("caTools")
+# install.packages("caret")
+# install.packages("ROSE")
+# install.packages("pROC")
+
+library(caTools)
+library(caret)
+library(ROSE)
+library(pROC)
+
+```
+
+# Assignment Steps
+
+## Step 1)
+
+```{r}
+insurance <- read.csv("insurance.csv")
+
+head(insurance)
+
+str(insurance)
+
+summary(insurance)
+
+claim_percentage <- sum(insurance$CLAIM == 1) /
+                    nrow(insurance) * 100
+
+cat("Percentage of customers with a recent claim:",
+    sprintf("%.2f%%", claim_percentage))
+
+# Ensure insurance.csv and insurance_predictions.csv are in your working directory
+insurance_df <- read.csv("insurance.csv")
+predictions_df <- read.csv("insurance_predictions.csv")
+
+# Ensure outcome variable is numeric/factor clean for standard modeling
+insurance_df$CLAIM <- as.numeric(insurance_df$CLAIM)
+
+summary(insurance_df)
+
+# Quiz Question #1 calculation:
+claim_pct <- mean(insurance_df$CLAIM) * 100
+cat("Quiz 1 Answer (Format: ##.##%):", sprintf("%.2f%%", claim_pct), "\n")
+
+```
+
+### Quiz Question #1:
+26.38%
+
+## Step 2)
+
+```{r}
+# set.seed(42)
+# 
+# split_train <- sample.split(insurance$CLAIM, SplitRatio = 0.60)
+# 
+# train <- subset(insurance, split_train == TRUE)
+# temp <- subset(insurance, split_train == FALSE)
+# 
+# split_valid <- sample.split(temp$CLAIM, SplitRatio = 0.50)
+# 
+# validation <- subset(temp, split_valid == TRUE)
+# test <- subset(temp, split_valid == FALSE)
+# 
+# cat("Training Set:", nrow(train), "\n")
+# cat("Validation Set:", nrow(validation), "\n")
+# cat("Test Set:", nrow(test), "\n")
+
+# CRITICAL: MUST set seed to 42 for correct assignment matching
+set.seed(42)
+
+# 1. Split 60% for training and 40% for the remaining pool
+train_index <- createDataPartition(insurance_df$CLAIM, p = 0.60, list = FALSE)
+train_set   <- insurance_df[train_index, ]
+remain_set  <- insurance_df[-train_index, ]
+
+# 2. Split the remaining 40% pool equally (50/50) into Validation (20%) and Test (20%)
+set.seed(42) 
+val_index <- createDataPartition(remain_set$CLAIM, p = 0.50, list = FALSE)
+val_set   <- remain_set[val_index, ]
+test_set  <- remain_set[-val_index, ]
+
+# Quiz Question #2 calculation:
+cat("Quiz 2 Answer (Observations in test set):", format(nrow(test_set), big.mark=","), "\n")
+
+```
+
+### Quiz Question #2:
+1446
+
+
+## Step 3)
+
+```{r}
+# log_model <- glm(CLAIM ~ .,
+#                  data = train,
+#                  family = binomial)
+# 
+# summary(log_model)
+# 
+# round(coef(log_model), 2)
+# 
+# round(exp(coef(log_model)), 2)
+
+# Fit logistic regression using all predictor variables
+model_initial <- glm(CLAIM ~ ., data = train_set, family = binomial)
+summary(model_initial)
+
+# Quiz Question #3: Coefficient for KIDSDRIV
+coef_kidsdriv <- coef(model_initial)["KIDSDRIV"]
+cat("Quiz 3 Answer (KIDSDRIV Coefficient rounded to 2 decimals):", round(coef_kidsdriv, 2), "\n")
+
+# Quiz Question #4: Odds Ratio for URBANICITY
+or_urbanicity <- exp(coef(model_initial)["URBANICITY"])
+cat("Quiz 4 Answer (URBANICITY Odds Ratio rounded to 2 decimals):", round(or_urbanicity, 2), "\n")
+
+# Hint for Quiz Question #5 (Interpretation):
+# An odds ratio greater than 1 means that having that trait increases the odds 
+# of making a claim relative to the base reference level.
+
+```
+
+### Quiz Question #3:
+4.980e-01   0.50
+
+### Quiz Question #4:
+e^2.022   8.72
+
+### Quiz Question #5:
+Customers living in urban areas have about 7.55 times the odds of making an insurance claim compared with customers in rural areas, holding the other variables constant.
+
+## Step 4)
+
+```{r}
+# validation$Probability <- predict(log_model,
+#                                   newdata = validation,
+#                                   type = "response")
+# 
+# validation$Prediction <- ifelse(validation$Probability >= 0.5, 1, 0)
+# 
+# validation$Prediction <- factor(validation$Prediction, levels = c(0, 1))
+# validation$CLAIM <- factor(validation$CLAIM, levels = c(0, 1))
+# 
+# conf_matrix <- confusionMatrix(validation$Prediction,
+#                                validation$CLAIM,
+#                                positive = "1")
+# 
+# conf_matrix
+
+
+# Generate probabilities on validation data
+val_probs <- predict(model_initial, newdata = val_set, type = "response")
+val_preds <- ifelse(val_probs > 0.5, 1, 0)
+
+# Build confusion matrix
+cm_val <- confusionMatrix(factor(val_preds, levels = c(0, 1)), 
+                          factor(val_set$CLAIM, levels = c(0, 1)), 
+                          positive = "1")
+print(cm_val)
+
+# Quiz Question #6: Correctly predicted positive claims (True Positives)
+tp_val <- cm_val$table[2, 2]
+cat("Quiz 6 Answer (True Positives):", format(tp_val, big.mark=","), "\n")
+
+# Quiz Question #7: Accuracy Rate
+acc_val <- cm_val$overall["Accuracy"] * 100
+cat("Quiz 7 Answer (Accuracy Rate formatted as ##.##%):", sprintf("%.2f%%", acc_val), "\n")
+
+# Quiz Question #8: Sensitivity
+sens_val <- cm_val$byClass["Sensitivity"] * 100
+cat("Quiz 8 Answer (Sensitivity formatted as ##.##%):", sprintf("%.2f%%", sens_val), "\n")
+
+# Hint for Quiz Question #9 (Sensitivity Interpretation): 
+# Sensitivity is the percentage of actual insurance claimants who were correctly identified by the model.
+```
+
+### Quiz Question #6:
+TP = 142
+
+### Quiz Question #7:
+0.7657 * 100 = 76.57%
+
+### Quiz Question #8:
+0.37173 * 100 = 37.17%
+
+### Quiz Question #9:
+The model correctly identified 37.17% of the customers who actually made an insurance claim.
+
+## Step 5)
+
+```{r}
+# roc_model <- roc(validation$CLAIM, validation$Probability)
+# 
+# plot(roc_model,
+#      col = "steelblue",
+#      lwd = 2,
+#      main = "ROC Curve - Logistic Regression")
+# 
+# auc(roc_model)
+
+roc_val <- roc(val_set$CLAIM, val_probs)
+auc_val <- auc(roc_val)
+cat("Quiz 10 Answer (AUC rounded to 2 decimals):", round(auc_val, 2), "\n")
+
+# Optional display of the plot
+plot(roc_val, main = "ROC Curve - Initial Model")
+
+```
+
+### Quiz Question #10:
+0.80
+
+## Step 6)
+
+```{r}
+set.seed(42)
+
+train_over <- ovun.sample(
+  CLAIM ~ .,
+  data = train,
+  method = "over"
+)$data
+
+table(train_over$CLAIM)
+
+# prop.table(table(train_over$CLAIM))
+
+```
+
+### Quiz Question #11:
+3, 220
+
+## Step 7)
+
+```{r}
+log_model_over <- glm(CLAIM ~ .,
+                      data = train_over,
+                      family = binomial)
+
+summary(log_model_over)
+
+round(coef(log_model_over), 2)
+
+```
+
+## Step 8)
+
+```{r}
+
+validation$Probability_Over <- predict(log_model_over,
+                                       newdata = validation,
+                                       type = "response")
+
+validation$Prediction_Over <- ifelse(validation$Probability_Over >= 0.5, 1, 0)
+
+validation$Prediction_Over <- factor(validation$Prediction_Over, levels = c(0, 1))
+validation$CLAIM <- factor(validation$CLAIM, levels = c(0, 1))
+
+conf_matrix_over <- confusionMatrix(
+  validation$Prediction_Over,
+  validation$CLAIM,
+  positive = "1"
+)
+
+conf_matrix_over
+```
+
+### Quiz Question #12:
+0.7222 * 100 = 72.22%
+
+### Quiz Question #13:
+0.7382 * 100 = 73.82%
+## Step 9)
+
+```{r}
+roc_over <- roc(validation$CLAIM,
+                validation$Probability_Over)
+
+plot(roc_over,
+     col = "red",
+     lwd = 2,
+     main = "ROC Curve - Oversampled Logistic Regression")
+
+auc(roc_over)
+
+```
+
+### Quiz Question #14:
+0.80
+
+### Quiz Question #15:
+The AUC remained approximately the same as the previous model. Oversampling did not meaningfully improve the AUC.
+
+## Step 10)
+
+```{r}
+test$Probability_Over <- predict(log_model_over,
+                                 newdata = test,
+                                 type = "response")
+
+test$Prediction_Over <- ifelse(test$Probability_Over >= 0.5, 1, 0)
+
+test$Prediction_Over <- factor(test$Prediction_Over, levels = c(0, 1))
+test$CLAIM <- factor(test$CLAIM, levels = c(0, 1))
+
+conf_matrix_test <- confusionMatrix(
+  test$Prediction_Over,
+  test$CLAIM,
+  positive = "1"
+)
+
+conf_matrix_test
+
+```
+
+### Quiz Question #16:
+292
+
+### Quiz Question #17:
+0.7358 so round of to 0.74
+
+### Quiz Question #18:
+0.7664 so round of to 0.77
+
+## Step 11)
+
+```{r}
+roc_test <- roc(test$CLAIM,
+                test$Probability_Over)
+
+plot(roc_test,
+     col = "darkgreen",
+     lwd = 2,
+     main = "ROC Curve - Test Set")
+
+auc(roc_test)
+
+```
+
+### Quiz Question #19:
+0.82 
+
+## Step 12)
+
+```{r}
+insurance_predictions <- read.csv("insurance_predictions.csv")
+
+head(insurance_predictions)
+
+insurance_predictions$Probability <- predict(
+  log_model_over,
+  newdata = insurance_predictions,
+  type = "response"
+)
+
+insurance_predictions
+
+round(insurance_predictions$Probability, 2)
+
+```
+
+### Quiz Question #20:
+0.59
+
+This material is for enrolled students' academic use only and protected
+under U.S. Copyright Laws. This content must not be shared outside the
+confines of this course, in line with Eastern University's academic
+integrity policies. Unauthorized reproduction, distribution, or
+transmission of this material, including but not limited to posting on
+third-party platforms like GitHub, is strictly prohibited and may lead
+to disciplinary action. You may not alter or remove any copyright or
+other notice from copies of any content taken from BrightSpace or
+Eastern University’s website. © Copyright Notice 2024, Eastern
+University - All Rights Reserved
